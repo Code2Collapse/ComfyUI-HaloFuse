@@ -11,6 +11,8 @@ authoring locally and the cloud does the heavy lifting.
 > **simulated** cloud backend. Nothing that needs a real cloud GPU (how fast a stop ends billing, live previews from a
 > real render, actual cost, GPU memory figures) has been verified yet.
 
+> **Recent changes (2026-11-30).** Errors never name the cloud provider, its SDK, storage hosts or image addresses (a short redacted reason is still shown). Advanced settings now expose cost caps, maximum runtime, launch preset and the out-of-memory ladder. Cancel follows your settings and keeps outputs already made; in-flight transfers reattach after a reload; model aliases are applied to every render and recorded in the job log; a missing input file stops the render before it is sent. Live viewer links work once only.
+
 ## What you get
 
 | | Status |
