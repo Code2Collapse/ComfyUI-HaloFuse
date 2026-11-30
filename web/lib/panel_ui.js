@@ -82,7 +82,7 @@ export class Panel {
     const affinity = H("select", { className: "hf-select", id: `hf-affinity-${uid}` },
       H("option", { value: "required", text: "Required (wait for a cached machine)" }),
       H("option", { value: "preferred", text: "Preferred (start sooner)" }));
-    const guard = H("input", { className: "hf-input", type: "number", id: `hf-guard-${uid}`, min: "1", step: "1" });
+    const guard = H("input", { className: "hf-input", type: "number", id: `hf-guard-${uid}`, min: "0", step: "1" });
     const autoUp = H("input", { type: "checkbox", id: `hf-autoup-${uid}` });
     const autoDown = H("input", { type: "checkbox", id: `hf-autodown-${uid}` });
     const askAbove = H("input", { className: "hf-input", type: "number", id: `hf-askabove-${uid}`, min: "0", step: "1" });
@@ -115,7 +115,7 @@ export class Panel {
         return;
       }
       const a = Number(askAbove.value);
-      const prefs = { assets_library_path: v, image_affinity: affinity.value, upload_guard_gb: g > 0 ? g : 50,
+      const prefs = { assets_library_path: v, image_affinity: affinity.value, upload_guard_gb: g >= 0 ? g : 50,
                       auto_upload_models: autoUp.checked, auto_download_models: autoDown.checked,
                       download_ask_above_gb: Number.isFinite(a) && a >= 0 ? a : 20,
                       ignore_cache: noCache.checked, auto_preview: autoPrev.value, organized_output_dir: folder };
@@ -190,18 +190,22 @@ export class Panel {
       this._advLoaded = true;
       this.adv.lib.value = st.settings.assets_library_path || "";
       this.adv.affinity.value = st.settings.image_affinity === "preferred" ? "preferred" : "required";
-      this.adv.guard.value = st.settings.upload_guard_gb || 50;
+      this.adv.guard.value = st.settings.upload_guard_gb ?? 50;
       this.adv.autoUp.checked = st.settings.auto_upload_models !== false;
       this.adv.autoDown.checked = st.settings.auto_download_models !== false;
       this.adv.askAbove.value = st.settings.download_ask_above_gb ?? 20;
       this.adv.noCache.checked = st.settings.ignore_cache === true;
       this.adv.autoPrev.value = AUTO_PREVIEW_MODES.some(([k]) => k === st.settings.auto_preview) ? st.settings.auto_preview : "off";
       this.adv.byName.value = typeof st.settings.organized_output_dir === "string" ? st.settings.organized_output_dir : "HaloFuse/by-name";
-      this.adv.runtime.value = st.settings.runtime_image === "halofuse" ? "halofuse" : "legacy";
+    }
+    if (st.settings && (st.settings !== this._runtimeSettings || st.settings.runtime_image !== this._runtimeValue)) {
+      this._runtimeSettings = st.settings;
+      this._runtimeValue = st.settings.runtime_image;
       this.adv.runtime.disabled = st.settings.runtime_image_locked === true;
       const halo = this.adv.runtime.querySelector('option[value="halofuse"]');
       const ready = st.settings.runtime_halofuse_ready === true;
       if (halo) halo.disabled = !ready && st.settings.runtime_image !== "halofuse";
+      this.adv.runtime.value = st.settings.runtime_image === "halofuse" ? "halofuse" : "legacy";
       this.adv.runtimeHint.textContent = this.adv.runtime.disabled
         ? "Set by this installation; it cannot be changed here."
         : ready ? "The Workflow Check checks nodes against the runtime chosen here."

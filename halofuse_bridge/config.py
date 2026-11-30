@@ -385,7 +385,7 @@ def _valid_pref(key: str, value) -> bool:
 
         return user_nodes.valid_entries(value)
     if key == "oom_ladder":
-        return isinstance(value, str) and bool(_OOM_LADDER_RE.match(value))
+        return _valid_oom_ladder(value)
     if key == "ignore_cache":
         return isinstance(value, bool)
     if key == "auto_preview":
@@ -410,6 +410,21 @@ def _valid_pref(key: str, value) -> bool:
 
 def _number(value) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _valid_oom_ladder(value) -> bool:
+    if not isinstance(value, str) or not _OOM_LADDER_RE.match(value):
+        return False
+    if not value or value == "off":
+        return True
+    steps = value.split(",")
+    if any(not s for s in steps):
+        return False
+    try:
+        from . import presets
+    except ImportError:
+        return False
+    return all(s in presets.LADDER_STEPS for s in steps)
 
 
 def _runner_allowlist_accepts(validator: str, value) -> bool:

@@ -1324,6 +1324,9 @@ def _collect_new_outputs(before, subdir_name):
     Fallback (single-workflow) mode never calls this; report_outputs() above is
     untouched and keeps the flat /output layout old bridges expect.
     """
+    for old, new in hf_outputs.fix_windows_names(OUTPUT_DIR):
+        log(f"output name with a Windows backslash moved into its folder: {old.name} -> "
+            f"{new.relative_to(OUTPUT_DIR).as_posix()}")
     moved = hf_outputs.collect_new(before, OUTPUT_DIR, subdir_name)
     for dest in moved:
         size = dest.stat().st_size

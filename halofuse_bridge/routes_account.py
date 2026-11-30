@@ -135,6 +135,7 @@ def _settings_payload() -> dict:
     out = {k: prefs.get(k, config.DEFAULTS.get(k)) for k in config.PUBLIC_KEYS}
     out["version"] = __version__
     out.update(store.status())
+    out.update(store.hf_token_status())
     out["service_configured"] = provider.resolve_endpoint() is not None
     out["connector_installed"] = provider.connector_installed()
     out["settings_file_ok"] = config.settings_file_ok()

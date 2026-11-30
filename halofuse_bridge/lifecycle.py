@@ -155,12 +155,19 @@ def _visible_reason(detail) -> str:
 
 
 def as_halofuse_error(exc: BaseException) -> HaloFuseError:
-    """C-1 BackendError -> its code + branded user_message; anything else -> a generic branded message.
+    """C-1 BackendError -> its code + branded user_message; InputPlanError -> HTTP 400 with its message;
+    anything else -> a generic branded message.
 
     Never ``str(exc)`` of a foreign exception: the redacted detail goes to the private bridge log only.
     """
     if isinstance(exc, HaloFuseError):
         return exc
+    try:
+        from .workflow_analysis import InputPlanError
+    except ImportError:
+        InputPlanError = None
+    if InputPlanError is not None and isinstance(exc, InputPlanError):
+        return HaloFuseError(getattr(exc, "code", "input_blocked"), str(exc), 400)
     if isinstance(exc, BackendError):
         if exc.detail:
             _log.info("HaloFuse backend error %s: %s", exc.code, exc.detail)

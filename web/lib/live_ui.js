@@ -32,6 +32,8 @@ export function hostText(h) {
   return h.message || "";
 }
 
+let _liveHostSeq = 0;
+
 /** "Live ComfyUI" switch (Advanced): starts the relay gateway + secure address on this computer. */
 export class LiveHostSection {
   constructor({ doc, win, api, onChange }) {
@@ -39,14 +41,15 @@ export class LiveHostSection {
     const H = bindH(doc);
     this.host = null;
     this._timer = null;
-    this.toggle = H("input", { type: "checkbox", id: "hf-live-host", onchange: () => this.setOn(this.toggle.checked) });
+    const toggleId = `hf-live-host-${++_liveHostSeq}-${Math.random().toString(36).slice(2, 6)}`;
+    this.toggle = H("input", { type: "checkbox", id: toggleId, onchange: () => this.setOn(this.toggle.checked) });
     this.status = H("div", { className: "hf-hint", attrs: { role: "status", "aria-live": "polite" } });
     this.downloadBtn = H("button", { className: "hf-btn", type: "button", text: "Download cloudflared",
       title: "Downloads the official cloudflared program (checked against its published checksum) into HaloFuse's tools folder.",
       onclick: () => this.download() });
     this.retryBtn = H("button", { className: "hf-btn", type: "button", text: "Try again", onclick: () => this.setOn(true) });
     this.el = H("div", {},
-      H("label", { className: "hf-field hf-check", htmlFor: "hf-live-host" }, this.toggle,
+      H("label", { className: "hf-field hf-check", htmlFor: toggleId }, this.toggle,
         H("span", { text: "Live ComfyUI (runs a secure relay on this computer so a cloud ComfyUI can open in your browser)" })),
       this.status, H("div", { className: "hf-row" }, this.downloadBtn, this.retryBtn));
     this._show(null, true);

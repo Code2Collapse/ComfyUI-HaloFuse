@@ -7,7 +7,7 @@ export const MIN_W = 420;
 export const MIN_H = 260;
 
 const MODES = ["normal", "max", "min"];
-const TABS = ["logs", "activity", "progress", "telemetry", "problems", "summary"];
+const TABS = ["live", "logs", "activity", "progress", "telemetry", "problems", "summary"];
 const SOURCE_KEYS = ["runner", "comfyui", "bridge", "provider"];
 
 const fin = (n) => typeof n === "number" && Number.isFinite(n);

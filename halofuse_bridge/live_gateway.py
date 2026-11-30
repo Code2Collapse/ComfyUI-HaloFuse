@@ -39,6 +39,7 @@ COOKIE_TTL_S = 900
 REQUEST_TIMEOUT_S = 120.0
 AGENT_GRACE_S = 300.0
 MAX_BODY = 512 * 1024 * 1024
+MAX_CONSUMED_TOKENS = 4096
 GATEWAY_KEY = web.AppKey("gateway", object)
 
 
@@ -69,7 +70,7 @@ class _Session:
 class Gateway:
     def __init__(self, secret, *, now=time.time, max_body: int = MAX_BODY,
                  request_timeout_s: float = REQUEST_TIMEOUT_S, agent_grace_s: float = AGENT_GRACE_S,
-                 secure_cookie: bool = True) -> None:
+                 secure_cookie: bool = True, max_consumed: int = MAX_CONSUMED_TOKENS) -> None:
         proto._key(secret)  # refuse a missing / short secret at construction
         self.secret = secret
         self.now = now
@@ -79,6 +80,15 @@ class Gateway:
         self.secure_cookie = secure_cookie
         self.sessions: dict[str, _Session] = {}
         self._ids = itertools.count(1)
+        self._consumed: dict[str, float] = {}
+        self._max_consumed = max(1, int(max_consumed))
+
+    def _prune_consumed(self, now: float) -> None:
+        expired = [k for k, exp in self._consumed.items() if now >= exp]
+        for k in expired:
+            del self._consumed[k]
+        while len(self._consumed) > self._max_consumed:
+            self._consumed.pop(next(iter(self._consumed)))
 
     # ---- agent -------------------------------------------------------------------------------------------------
     async def agent(self, request: web.Request):
@@ -134,11 +144,20 @@ class Gateway:
 
     # ---- browser -----------------------------------------------------------------------------------------------
     async def open(self, request: web.Request):
+        now = self.now()
+        raw = request.query.get("t")
         try:
-            claims = proto.verify(self.secret, request.query.get("t"), "viewer", now=self.now())
+            claims = proto.verify(self.secret, raw, "viewer", now=now)
         except proto.TokenError:
             return web.Response(status=401, text="This Live ComfyUI link has expired. Open it again from HaloFuse.")
-        cookie = proto.mint(self.secret, claims["sid"], "cookie", claims["user"], COOKIE_TTL_S, now=self.now())
+        self._prune_consumed(now)
+        tok_id = claims.get("jti") or claims.get("nonce") or raw
+        if tok_id in self._consumed:
+            return web.Response(status=403, text="This Live ComfyUI link has already been used. Open it again from HaloFuse.")
+        if len(self._consumed) >= self._max_consumed:
+            self._consumed.pop(next(iter(self._consumed)))
+        self._consumed[tok_id] = float(claims["exp"])
+        cookie = proto.mint(self.secret, claims["sid"], "cookie", claims["user"], COOKIE_TTL_S, now=now)
         resp = web.HTTPFound("/")
         resp.set_cookie(proto.COOKIE_NAME, cookie, max_age=COOKIE_TTL_S, httponly=True, secure=self.secure_cookie,
                         samesite="Lax", path="/")
@@ -228,6 +247,7 @@ class Gateway:
     def sweep(self) -> list[str]:
         """Drop sessions whose agent is gone past the grace period or whose agent token expired."""
         now, gone = self.now(), []
+        self._prune_consumed(now)
         for sid, sess in list(self.sessions.items()):
             dead = sess.gone_since is not None and now - sess.gone_since > self.agent_grace_s
             if dead or now >= sess.agent_exp:

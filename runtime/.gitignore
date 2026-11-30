@@ -14,10 +14,18 @@ output/
 *.ckpt
 *.pt
 *.pth
+*.onnx
 
 # Local environment variants (the template stays tracked)
 .env.*
 !.env.example
+
+# Secrets and local settings: never commit them
+*_settings.json*
+credentials.json
+deployment.json
+*.migrated
+*.corrupt-*
 
 # Claude Code and editor settings
 .claude/

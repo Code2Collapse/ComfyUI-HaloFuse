@@ -150,22 +150,43 @@ def _collect_input_files(workflow: dict, input_dir: Path) -> list[_StagedFile]:
     return result
 
 
+def _missing_inputs_error(missing: list) -> HaloFuseError:
+    for sf in missing:
+        _log.warning(
+            "node %s (%s) field %r: %r not found locally",
+            sf.node_id, sf.class_type, sf.field, str(sf.src),
+        )
+    parts = []
+    for sf in missing[:10]:
+        name = sf.dest_rel
+        for prefix in ("halofuse-output/", "halofuse-temp/"):
+            if name.startswith(prefix):
+                name = name[len(prefix):]
+                break
+        parts.append(f"'{name}' (node {sf.node_id}, {sf.class_type})")
+    more = f" (+{len(missing) - 10} more)" if len(missing) > 10 else ""
+    files_text = ", ".join(parts) + more
+    return HaloFuseError(
+        "input_missing",
+        f"HaloFuse could not start this render because input file(s) are missing on this computer: "
+        f"{files_text}. Upload or select the file in the node, then try again.",
+        400,
+    )
+
+
 def _stage_input_files(workflow: dict, staging_dir: Path) -> None:
     """Copy each planned input file into staging_dir, mirroring its relative path.
 
-    Warns and skips files that do not exist locally; never raises. Calls
+    Raises HaloFuseError (400) if any referenced input file does not exist locally. Calls
     folder_paths at runtime (ComfyUI-provided; not importable at module load time).
     """
     import folder_paths  # ComfyUI-provided; available at runtime
     planned = _plan_inputs(workflow, Path(folder_paths.get_input_directory()))
+    missing = [sf for sf in planned if not sf.src.exists()]
+    if missing:
+        raise _missing_inputs_error(missing)
     staged = 0
     for sf in planned:
-        if not sf.src.exists():
-            _log.warning(
-                "node %s (%s) field %r: %r not found locally; skipping",
-                sf.node_id, sf.class_type, sf.field, str(sf.src),
-            )
-            continue
         dest = staging_dir / sf.dest_rel
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(sf.src, dest)
@@ -215,14 +236,11 @@ def _stage_chunk_input_files(entries: list[dict], staging_dir: Path, log=None) -
                 f"(items {positions}) share input file {dest_rel!r}; each gets "
                 "the same content")
 
+    missing = [sf for sf in planned.values() if not sf.src.exists()]
+    if missing:
+        raise _missing_inputs_error(missing)
     staged = 0
     for sf in planned.values():
-        if not sf.src.exists():
-            _log.warning(
-                "node %s (%s) field %r: %r not found locally; skipping",
-                sf.node_id, sf.class_type, sf.field, str(sf.src),
-            )
-            continue
         dest = staging_dir / sf.dest_rel
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(sf.src, dest)
@@ -284,11 +302,16 @@ def _container_inactivity_s(settings: dict) -> int:
 
 
 def _plan_inputs(workflow: dict, input_dir: Path):
-    """H-a: WS5 node-definition driven planning when present, else the built-in INPUT_FILE_NODES table."""
+    """H-a: WS5 node-definition driven planning (X2: fail closed if workflow_analysis cannot be imported)."""
     try:
         from .workflow_analysis import plan_inputs  # type: ignore[attr-defined]  # WS5
-    except Exception:  # noqa: BLE001
-        return _collect_input_files(workflow, input_dir)
+    except Exception as exc:  # noqa: BLE001
+        _log.error("workflow_analysis unavailable during input planning (%s); failing closed", type(exc).__name__)
+        raise HaloFuseError(
+            "input_check_unavailable",
+            "HaloFuse could not verify the workflow's input files, so the render was not sent.",
+            500,
+        ) from None
     return list(plan_inputs(workflow, input_dir))
 
 

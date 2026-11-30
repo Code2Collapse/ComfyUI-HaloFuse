@@ -15,8 +15,6 @@ from pathlib import Path
 
 import time
 
-import httpx
-
 from . import redact, sdk as _sdk_binding
 from .backend import (
     TERMINAL_STATUSES,
@@ -43,8 +41,15 @@ from .backend import (
 
 _log = logging.getLogger("halofuse_bridge.provider")
 
-_DOWNLOAD_TIMEOUT = httpx.Timeout(connect=30.0, read=300.0, write=120.0, pool=30.0)
 _CHUNK = 1 << 20
+
+
+def _import_httpx():
+    try:
+        import httpx
+    except ImportError:
+        raise BackendError("connector_missing", detail="httpx not importable") from None
+    return httpx
 
 
 def _import_sdk():
@@ -96,12 +101,17 @@ def _translate(exc: BaseException, errors) -> BackendError:
         code = "service_unavailable"
     elif is_("SparkHttpError"):
         code = _status_code_to_code(getattr(exc, "status_code", None))
-    elif isinstance(exc, httpx.TransportError):
-        code = "unreachable"
-    elif isinstance(exc, httpx.HTTPStatusError):
-        code = _status_code_to_code(exc.response.status_code if exc.response is not None else None)
     else:
-        code = "unknown"
+        try:
+            import httpx
+        except ImportError:
+            httpx = None
+        if httpx is not None and isinstance(exc, httpx.TransportError):
+            code = "unreachable"
+        elif httpx is not None and isinstance(exc, httpx.HTTPStatusError):
+            code = _status_code_to_code(exc.response.status_code if exc.response is not None else None)
+        else:
+            code = "unknown"
     err = BackendError(code, detail=f"{type(exc).__name__}: {exc}", retry_after=retry_after)
     _log.warning("provider call failed [%s] %s", code, err.detail)
     return err
@@ -241,10 +251,12 @@ class CloudAdapter:
             raise BackendError("auth_failed", detail="login returned no token")
         return token
 
-    def _http_client(self) -> httpx.Client:
+    def _http_client(self):
         with self._lock:
             if self._http is None:
-                self._http = httpx.Client(timeout=_DOWNLOAD_TIMEOUT, follow_redirects=False)
+                httpx = _import_httpx()
+                timeout = httpx.Timeout(connect=30.0, read=300.0, write=120.0, pool=30.0)
+                self._http = httpx.Client(timeout=timeout, follow_redirects=False)
             return self._http
 
     def __enter__(self):
@@ -315,6 +327,7 @@ class CloudAdapter:
     def _widen_upload_timeouts(self) -> None:
         """Raise the write/read timeout of every httpx client the SDK holds (best effort, never raises)."""
         try:
+            import httpx
             seen = set()
             for holder in (self._client, getattr(self._client, "_client", None), getattr(self._client, "_http", None)):
                 if holder is None or id(holder) in seen:
