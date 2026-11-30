@@ -10,6 +10,7 @@ CORE ComfyUI re-serves its console at /internal/logs, so these records are brows
 """
 from __future__ import annotations
 
+import hashlib
 import ipaddress
 import json
 import logging
@@ -17,7 +18,7 @@ import re
 import threading
 import urllib.parse
 
-from . import sdk
+from . import image_contract, sdk
 
 WITHHELD = "[line withheld: redaction error]"
 
@@ -29,12 +30,69 @@ _LITERALS_CI: dict[str, str] = {}  # literal (lowercase) -> replacement (case-in
 _compiled: tuple | None = None  # (literal_re, literal_ci_re, bare_host_re) rebuilt on registration
 
 _URL_RE = re.compile(r"""https?://[^\s'"<>]+""", re.IGNORECASE)
+_STORAGE_URI_RE = re.compile(r"""(?i)\b(?:s3|gs|r2|az|abfs|abfss)://[^\s'"<>]+""")
 _BEARER_RE = re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]+")
 _TOKEN_PARAM_RE = re.compile(r"""(?i)\b(token|access_token|sig|signature|x-signature)=[^&\s'"]+""")
 _JWT_RE = re.compile(r"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+")
 _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[@-Z\\-_]")
 _CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _NEWLINE_RE = re.compile(r"\r\n|\r|\n")
+
+# Recognise the real provider's registrable domain (last two DNS labels) by SHA-256 without writing it in source.
+_PROVIDER_DOMAIN_SHA256 = frozenset({"f535844a21202d39460d5b21ff62dd6a170916d950b602031de9045b3be582e6"})
+_DOMAIN_RE = re.compile(
+    r"(?i)(?<![A-Za-z0-9.-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}(?![A-Za-z0-9-])"
+)
+_STORAGE_HOST_RE = re.compile(
+    r"(?i)(?<![A-Za-z0-9.-])(?:"
+    r"(?:[a-z0-9-]+\.)*s3(?:[.-][a-z0-9-]+)?\.amazonaws\.com"
+    r"|(?:[a-z0-9-]+\.)*r2\.cloudflarestorage\.com"
+    r"|(?:[a-z0-9-]+\.)*storage\.googleapis\.com"
+    r"|(?:[a-z0-9-]+\.)*(?:blob|dfs)\.core\.windows\.net"
+    r"|(?:[a-z0-9-]+\.)*(?:digitaloceanspaces\.com|backblazeb2\.com|wasabisys\.com)"
+    r"|(?:files|dav|storage|sharesync|share-sync|object|bucket|s3|blob)(?:-[a-z0-9-]+)?\.(?:[a-z0-9-]+\.)+[a-z]{2,63}"
+    r")(?![A-Za-z0-9-])"
+)
+_BUCKET_KV_RE = re.compile(
+    r"""(?i)\b(bucket(?:\s+name)?\s*[:=]\s*)(['"]?)([A-Za-z0-9][A-Za-z0-9._-]{1,62})\2"""
+)
+_BUCKET_QUOTED_RE = re.compile(
+    r"""(?i)\b(bucket\s+)(['"])([A-Za-z0-9][A-Za-z0-9._-]{1,62})\2"""
+)
+_REGISTRY_HOST_RE = re.compile(
+    r"(?i)^(?:ghcr\.io|docker\.io|gcr\.io|quay\.io|registry\.hub\.docker\.com"
+    r"|[a-z0-9-]+\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com"
+    r"|[a-z0-9.-]+\.(?:azurecr\.io|pkg\.dev|ocir\.io|gcr\.io))$"
+)
+_IMAGE_REF_RE = re.compile(
+    r"(?<![A-Za-z0-9._/-])(?:"
+    r"(?:ghcr\.io|docker\.io|gcr\.io|quay\.io|registry\.hub\.docker\.com"
+    r"|[a-z0-9-]+\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com"
+    r"|[a-z0-9.-]+\.(?:azurecr\.io|pkg\.dev|ocir\.io|gcr\.io))"
+    r"(?::\d{2,5})?(?:/[A-Za-z0-9._-]+){1,4}"
+    r"(?::[A-Za-z0-9._-]+)?(?:@sha256:[0-9a-fA-F]{12,64})?"
+    r"|[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+(?::\d{2,5})?"
+    r"(?:/[A-Za-z0-9._-]+){1,4}"
+    r"(?:(?::[A-Za-z0-9._-]+)(?:@sha256:[0-9a-fA-F]{12,64})?|@sha256:[0-9a-fA-F]{12,64})"
+    r")",
+    re.IGNORECASE,
+)
+# Provider SDK exception classes and product/package identifiers (allowed inside provider/ only; never browser-visible).
+_SDK_ERROR_RE = re.compile(
+    r"\b(?:"
+    r"(?i:spark[A-Za-z0-9_]*error)"
+    r"|(?i:share[-_]?sync[A-Za-z0-9_]*error)"
+    r"|NoWarmPoolCapacityError|SessionFailedError|SessionNotFoundError|SessionConflictError|SessionError"
+    r"|TokenExpiredError|RateLimitError|ServiceUnavailableError|AuthError|ForbiddenError"
+    r")\b"
+)
+_SDK_IDENT_RE = re.compile(
+    r"\b(?:"
+    r"(?i:spark[-_]?fuse(?:[-_.][A-Za-z0-9_-]+)*)"
+    r"|(?i:share[-_]?sync[A-Za-z0-9_]*)"
+    r"|(?i:nithin-ml)"
+    r")\b"
+)
 
 # Loggers whose records are redacted at creation (name prefix match, so child loggers are covered too): the SDK's,
 # the bridge's own and the HTTP stack's.
@@ -91,10 +149,27 @@ def register_secret(value, kind: str) -> None:
             if len(value) >= 4:
                 _LITERALS[value] = "<token>"
         elif kind == "image":
+            if len(value) < 4:
+                return
             _LITERALS[value] = "<runtime-image>"
+            base = value.split("@", 1)[0]
+            if ":" in base.rsplit("/", 1)[-1]:
+                base = base.rsplit(":", 1)[0]
+            if "/" in base and len(base) >= 4:
+                _LITERALS[base] = "<runtime-image>"
         else:
             return
         _compiled = None
+
+
+def _register_runtime_images() -> None:
+    for contract in image_contract.CONTRACTS.values():
+        register_secret(contract.image, "image")
+    if image_contract.IMAGE:
+        register_secret(image_contract.IMAGE, "image")
+
+
+_register_runtime_images()
 
 
 def _patterns() -> tuple:
@@ -119,6 +194,18 @@ def _patterns() -> tuple:
         return _compiled
 
 
+def _is_provider_domain(host: str) -> bool:
+    labels = host.lower().strip(".").split(".")
+    if len(labels) < 2:
+        return False
+    reg = ".".join(labels[-2:])
+    return hashlib.sha256(reg.encode("utf-8")).hexdigest() in _PROVIDER_DOMAIN_SHA256
+
+
+def _is_storage_host(host: str) -> bool:
+    return bool(host) and _STORAGE_HOST_RE.fullmatch(host) is not None
+
+
 def _host_is_service(host: str, hosts: frozenset, suffixes: frozenset) -> bool:
     host = host.lower()
     if host in hosts:
@@ -133,8 +220,10 @@ def _redact_url(match: re.Match, hosts: frozenset, suffixes: frozenset) -> str:
         host = parts.hostname or ""
     except ValueError:
         return "<url>"
-    if host and _host_is_service(host, hosts, suffixes):
+    if host and (_host_is_service(host, hosts, suffixes) or _is_provider_domain(host) or _is_storage_host(host)):
         return "<service-url>"
+    if host and _REGISTRY_HOST_RE.match(host):
+        return "<runtime-image>"
     if parts.query:
         return urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path, "", "")) + "?<redacted>"
     return url
@@ -143,6 +232,7 @@ def _redact_url(match: re.Match, hosts: frozenset, suffixes: frozenset) -> str:
 def _redact_impl(text: str) -> str:
     lit_re, lit_map, ci_re, ci_map, host_re, ip_re, hosts, suffixes = _patterns()
     text = _URL_RE.sub(lambda m: _redact_url(m, hosts, suffixes), text)
+    text = _STORAGE_URI_RE.sub("<storage-url>", text)
     text = _BEARER_RE.sub("Bearer <token>", text)
     text = _TOKEN_PARAM_RE.sub(lambda m: m.group(1) + "=<token>", text)
     text = _JWT_RE.sub("<token>", text)
@@ -150,10 +240,17 @@ def _redact_impl(text: str) -> str:
         text = lit_re.sub(lambda m: lit_map[m.group(0)], text)
     if ci_re is not None:
         text = ci_re.sub(lambda m: ci_map[m.group(0).lower()], text)
+    text = _IMAGE_REF_RE.sub("<runtime-image>", text)
+    text = _BUCKET_KV_RE.sub(r"\1<storage-bucket>", text)
+    text = _BUCKET_QUOTED_RE.sub(r"\1<storage-bucket>", text)
     if host_re is not None:
         text = host_re.sub("<service>", text)
     if ip_re is not None:
         text = ip_re.sub("<service>", text)
+    text = _STORAGE_HOST_RE.sub("<service>", text)
+    text = _DOMAIN_RE.sub(lambda m: "<service>" if _is_provider_domain(m.group(0)) else m.group(0), text)
+    text = _SDK_ERROR_RE.sub("<service-error>", text)
+    text = _SDK_IDENT_RE.sub("<service>", text)
     return text
 
 

@@ -5,8 +5,8 @@ your models once, install the extension, and render with a button inside ComfyUI
 
 You do not need Docker or a GPU: the ComfyUI runtime runs on HaloFuse's cloud GPUs, not on your machine.
 
-> **Version 0.4.0 (in development).** Steps marked *in development* are not in this release's code yet. The complete
-> reference is the [user manual](../docs/manual.md); failures are covered by the [runbook](../docs/runbook.md).
+> **Version 0.5.0.** The complete reference is the [user manual](../docs/manual.md); failures are covered by the
+> [runbook](../docs/runbook.md).
 
 ## Contents
 
@@ -110,9 +110,9 @@ Use only the subfolders your workflows need. Two ways to fill it:
 2. Click **Render in the cloud**. HaloFuse checks your models (and asks before uploading any), then submits.
 3. Click **Open console** to watch the log. Keep ComfyUI running; if you reload the browser or restart ComfyUI, the
    console reattaches and restores the full log.
-4. When the render ends, the result appears in the panel and is saved in ComfyUI's output folder. The job's record and
-   logs are in `ComfyUI\output\HaloFuse\<job id>\`. (*In development:* every output type, not only images, delivered
-   into that folder automatically.)
+4. When the render ends, every output it saved (images, video, audio, EXR, masks, nested folders) is downloaded
+   automatically into `ComfyUI\output\HaloFuse\<job id>\outputs\`, alongside the job record and logs in
+   `ComfyUI\output\HaloFuse\<job id>\`, and the result appears in the panel.
 5. To stop a render, click **Stop now**; the panel shows when the cloud has confirmed the stop.
 
 **Render repeats** renders the workflow several times in one job with fresh seeds: the start-up cost and model load
@@ -149,9 +149,14 @@ The [runbook](../docs/runbook.md) lists every category, where the logs are, and 
   download is skipped. The first run on a new runtime image is a cold start.
 - **One workflow per job, or one queue chunk per job.** The whole graph runs in the cloud; your machine only authors it
   and collects the results.
-- **The runtime image** is built from the `runtime/` folder of the repository ([details](README.md)). The 0.4.0 image,
-  which adds the progress timeline, telemetry and crash recovery, has not been built yet.
+- **The runtime image** is built from the `runtime/` folder of the repository ([details](README.md)). The HaloFuse
+  image adds the progress timeline, telemetry, live previews and crash recovery (`each` restart policy by default: up
+  to one ComfyUI restart per workflow in a manifest); select it under **Advanced > Cloud runtime** (the default
+  **Original image** remains in place until real-cloud verification is complete).
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE) and [NOTICE](NOTICE).
+GNU Affero General Public License v3.0 (AGPL-3.0) for this extension as a whole; see [LICENSE](../LICENSE). HaloFuse
+is based on an MIT-licensed ComfyUI cloud-rendering bridge (MIT licence; the original copyright holder is named in `NOTICE` and `LICENSE-MIT`), whose original
+copyright and permission notice are kept in [LICENSE-MIT](../LICENSE-MIT) and [NOTICE](../NOTICE) (see also
+[runtime/NOTICE](NOTICE) for third-party components in the runtime image).

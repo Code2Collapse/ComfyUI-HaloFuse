@@ -1,7 +1,7 @@
 # HaloFuse — Troubleshooting and Operations Runbook
 
-For artists who need to fix a failed render, and for whoever looks after a HaloFuse installation. Version 0.4.0 (in
-development). Labels as in the [manual](manual.md): *available*, *needs the 0.4.0 runtime image*, *in development*.
+For artists who need to fix a failed render, and for whoever looks after a HaloFuse installation. Version 0.5.0.
+Labels as in the [manual](manual.md): *available*, *needs the HaloFuse runtime image*, *experimental*.
 
 ## 1. First steps for any failure
 
@@ -34,7 +34,7 @@ development). Labels as in the [manual](manual.md): *available*, *needs the 0.4.
 
 The code in backticks is what the diagnosis shows (and what `job.json` stores). Runner exit codes (0–6) appear in
 `render.log`. Categories that rely on structured runner events (memory exhaustion, crashes, recovery) are precise only
-with the 0.4.0 runtime image; with the previous image HaloFuse diagnoses from the log text.
+with the HaloFuse runtime image; with the Original image HaloFuse diagnoses from the log text.
 
 ### 3.1 Before the render starts (no GPU billed)
 
@@ -73,11 +73,12 @@ with the 0.4.0 runtime image; with the previous image HaloFuse diagnoses from th
 | `runner_error` | 1 | the HaloFuse cloud runner hit an internal error | render again; if it repeats, send the HaloFuse log |
 | `timeout` | 4 | the render ran longer than its maximum runtime and was stopped | raise the maximum runtime or shorten the job |
 | `no_output` | 5 | the workflow finished but saved nothing | add a save node (Save Image, a video combine node, Save Audio) |
-| `cancelled` | 1 | you (or a limit) stopped the render | partial outputs, if any, are delivered to the job folder (keeping them after a stop needs the 0.4.0 runtime image) |
+| `cancelled` | 1 | you (or a limit) stopped the render | partial outputs, if any, are delivered to the job folder (keeping them after a stop needs the HaloFuse runtime image) |
 
 Queue chunks run several workflows in one cloud job; the log marks each with
-`[runner] workflow M/T started|succeeded|failed`. A failed workflow never removes earlier results. With the 0.4.0
-runtime image, a crash restarts ComfyUI once and the rest of the chunk still runs.
+`[runner] workflow M/T started|succeeded|failed`. A failed workflow never removes earlier results. With the HaloFuse
+runtime image, the default restart policy is `each` (up to one ComfyUI restart per workflow in the chunk, stopping
+after three consecutive deaths), so a crash does not stop the rest of the chunk.
 
 ### 3.2a Live preview (experimental)
 
@@ -124,9 +125,9 @@ panel with its job id.
 system memory (`host_ram_*`, `process_killed`), then the Max Memory preset, then a lower resolution, frame count or
 batch size.
 
-**Saved password missing after switching back to an older version.** 0.4.0 moves the password into the system
-keychain and removes it from the old settings file. Enter it again in the older version, or use deployment-managed
-credentials.
+**Saved password missing after switching back to an older version.** HaloFuse 0.4.0 and newer move the password into
+the system keychain and remove it from the old settings file. Enter it again in the older version, or use
+deployment-managed credentials.
 
 ## 5. Operations notes (for whoever looks after the installation)
 
@@ -148,8 +149,9 @@ credentials.
   "as plain text on this computer" is protected only by the permissions of ComfyUI's `user` folder.
 - **Uninstall.** Use **Clear saved credentials** first (or remove the HaloFuse entry from the system keychain), then
   delete the extension folder.
-- **Cloud runtime.** The cloud renders on the runtime image built from `runtime/`. Publishing a new image is an
-  administrator task ([runtime/README.md](../runtime/README.md)); the 0.4.0 image has not been built yet.
+- **Cloud runtime.** The cloud renders on the runtime image built from `runtime/`. The HaloFuse image is built and
+  published by CI ([runtime/README.md](../runtime/README.md)) and selectable under **Advanced > Cloud runtime**; the
+  default remains the **Original image** until real-cloud verification is complete.
 
 ### 5a. Live preview storage and limits
 
@@ -166,8 +168,8 @@ credentials.
 
 ## 6. Known limitations
 
-- Features marked *in development* are not in this release's code yet; features that need the 0.4.0 runtime image
-  stay inactive until it is published.
+- Features that need the HaloFuse runtime image require selecting the **HaloFuse image** under **Advanced > Cloud
+  runtime**; they stay inactive on the default **Original image**.
 - Not verified on real cloud hardware: how fast **Stop now** ends billing, whether outputs written just before a stop
   are kept by the cloud, live previews, actual cost per job, GPU memory and telemetry values.
 - Costs are estimates (hourly price times billed time).
@@ -177,3 +179,9 @@ credentials.
   the keychain protects the password from other users, not from your own account. A hosted HaloFuse gateway that
   removes this is designed but not deployed.
 - Recent jobs lists only jobs started from this ComfyUI installation.
+
+## 7. Licence
+
+GNU Affero General Public License v3.0 (AGPL-3.0) for this extension as a whole; see `LICENSE`. HaloFuse is based on
+an MIT-licensed ComfyUI cloud-rendering bridge (MIT licence; the original copyright holder is named in `NOTICE` and `LICENSE-MIT`), whose original copyright
+and permission notice are kept in `LICENSE-MIT` and `NOTICE`.

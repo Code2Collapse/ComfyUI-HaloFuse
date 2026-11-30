@@ -10,12 +10,12 @@ results back into ComfyUI. You keep authoring locally; the cloud does the heavy 
 | Label | Meaning |
 |---|---|
 | **Available** | In the code of this release and covered by automated tests. The screenshots come from an isolated test machine with a *simulated* cloud backend. |
-| **Needs the 0.4.0 runtime image** | The extension supports it, but it also needs the new cloud runtime, which has not been built and published yet (section 11). Until then the feature stays inactive. |
+| **Needs the HaloFuse runtime image** | The extension supports it, and it requires selecting the **HaloFuse image** under **Advanced > Cloud runtime** (section 11); it stays inactive on the default **Original image**. |
 | **In development** | Not part of the code yet. The text describes the intended behaviour. |
 | **Experimental** | Off by default and labelled in the panel. |
 
 Anything that depends on a real cloud GPU (how fast a stop ends billing, live previews from a real render, actual
-cost, GPU memory figures) is **not verified** for 0.4.0 until it has been run on real hardware.
+cost, GPU memory figures) is **not verified** for 0.5.0 until it has been run on real hardware.
 
 ---
 
@@ -234,13 +234,13 @@ They survive extension updates and reinstalls.
   blocking problem, warning and note on its own line), renders refused before a job existed, model upload failures,
   sign-in and GPU-list errors. Kept on this computer (the newest 1,000 entries). When there is no job yet, or a failure
   is newer than the job, the console opens on this tab. An empty tab says why it is empty.
-- **Progress tab** (*needs the 0.4.0 runtime image*). Step and percentage of the running sampler, a phase timeline
+- **Progress tab** (*needs the HaloFuse runtime image*). Step and percentage of the running sampler, a phase timeline
   (for example runner start, ComfyUI start, executing the workflow) and per-node timing; click a node row to centre
   that node on the canvas.
 
   ![The Progress tab](images/console-progress.png)
 
-- **Telemetry tab** (*needs the 0.4.0 runtime image*). GPU use, VRAM, system memory and free disk on the cloud
+- **Telemetry tab** (*needs the HaloFuse runtime image*). GPU use, VRAM, system memory and free disk on the cloud
   machine, latest and peak. The screenshot shows simulated values.
 
   ![The Telemetry tab with simulated values](images/console-telemetry.png)
@@ -373,7 +373,7 @@ including gaps, so run queues back to back.
 
 ### 7.6 Launch presets
 
-*Needs the 0.4.0 runtime image; panel control in development.* A preset sets how the cloud ComfyUI starts. Only
+*Needs the HaloFuse runtime image.* A preset sets how the cloud ComfyUI starts. Only
 options from a fixed allowlist are accepted; anything else is rejected before the job starts.
 
 | Preset | Effect |
@@ -383,8 +383,9 @@ options from a fixed allowlist are accepted; anything else is rejected before th
 | Max Memory | keeps less in memory and enables safer retries after an out-of-memory error (for example a tiled VAE decode) |
 | Debug | verbose ComfyUI logging, slower |
 
-With the 0.4.0 runtime image the cloud runner also restarts ComfyUI once after a crash, so one failed workflow in a
-queue chunk no longer stops the rest of the chunk.
+With the HaloFuse runtime image the cloud runner uses the `each` restart policy by default (up to one ComfyUI restart
+per workflow in a manifest, stopping after three consecutive deaths), so one failed workflow in a queue chunk no longer
+stops the rest of the chunk.
 
 ### 7.7 Step preview (Off, Fast, Detailed)
 
@@ -462,7 +463,7 @@ written there.
 folders, original names) is downloaded into `output/HaloFuse/<job id>/outputs/`, together with the cloud logs. Each
 file's size and SHA-256 are checked; a dropped download resumes where it stopped; the console's **Outputs** row shows
 progress and, when something failed, a **Retry** button. A failed or stopped job still delivers what it wrote (keeping
-partial outputs after a stop needs the 0.4.0 runtime image). **Recover outputs** in the panel takes the id of an older
+partial outputs after a stop needs the HaloFuse runtime image). **Recover outputs** in the panel takes the id of an older
 job and downloads it into its own folder. Older manual recoveries made with version 0.3 stay in their
 old output folder and remain readable; images are no longer copied loose into the output root.
 
@@ -471,17 +472,19 @@ old output folder and remain readable; images are no longer copied loose into th
 **Available.** When a render fails, the panel and the console's **Problems** tab show a short title, the likely
 cause and the next step, for example *Out of GPU memory while decoding: use the Max Memory preset or a GPU with more
 memory*. The raw detail stays one click away. The [runbook](runbook.md) lists every category. The most precise
-diagnoses (memory exhaustion, crashes, recovery attempts) need the 0.4.0 runtime image; with the previous image
+diagnoses (memory exhaustion, crashes, recovery attempts) need the HaloFuse runtime image; with the Original image
 HaloFuse diagnoses from the log text.
 
 ## 11. The cloud runtime image
 
-The cloud renders on a ComfyUI runtime image built from the `runtime/` folder of this repository. The 0.4.0 runner
-there adds structured progress events, telemetry, previews, launch presets, crash and out-of-memory recovery, clean
-stops that keep partial outputs, and outputs that keep their subfolders. **The 0.4.0 image has not been built or
-published yet**, so renders currently run on the previous image. Everything marked *needs the 0.4.0 runtime image*
-becomes active once your HaloFuse administrator publishes it; nothing changes in your workflows. Node profiles (a
-choice of image variants with different custom-node sets) are *in development*.
+The cloud renders on a ComfyUI runtime image built from the `runtime/` folder of this repository. The HaloFuse runner
+there adds structured progress events, telemetry, previews, launch presets, crash and out-of-memory recovery (using the
+`each` restart policy by default: up to one ComfyUI restart per workflow in a manifest), clean stops that keep partial
+outputs, and outputs that keep their subfolders. The HaloFuse image (`full` node profile) is built and published by CI
+and can be selected under **Advanced > Cloud runtime**; the **Original image** (`default` node profile) remains the
+default until renders on the HaloFuse image are verified on real cloud hardware. Everything marked *needs the HaloFuse
+runtime image* becomes active when you select the **HaloFuse image**; nothing changes in your workflows. Additional
+custom-node packs can also be configured per job under *My custom nodes*.
 
 ## 12. Troubleshooting
 
@@ -502,8 +505,8 @@ The [runbook](runbook.md) has every failure category, where the logs are, and re
 
 ## 13. Known limitations
 
-- Features marked *in development* are not in this release's code yet; features marked *needs the 0.4.0 runtime
-  image* are inactive until that image is published.
+- Features marked *needs the HaloFuse runtime image* require selecting the **HaloFuse image** under **Advanced > Cloud
+  runtime**; they stay inactive on the default **Original image**.
 - Not verified on real cloud hardware: how fast **Stop now** ends billing, whether outputs written just before a stop
   are kept by the cloud, live previews, actual cost per job, GPU memory and telemetry values.
 - Costs are estimates (hourly price times billed time), not invoices.
@@ -517,4 +520,6 @@ The [runbook](runbook.md) has every failure category, where the logs are, and re
 
 ## 14. Licence
 
-MIT. See `LICENSE` and `NOTICE` in the extension folder.
+GNU Affero General Public License v3.0 (AGPL-3.0) for this extension as a whole; see `LICENSE`. HaloFuse is based on
+an MIT-licensed ComfyUI cloud-rendering bridge (MIT licence; the original copyright holder is named in `NOTICE` and `LICENSE-MIT`), whose original copyright
+and permission notice are kept in `LICENSE-MIT` and `NOTICE`.

@@ -146,7 +146,9 @@ _ANY_URL_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://\S+")
 
 
 def _visible_reason(detail) -> str:
-    """The backend's own reason, safe to show: cloud hosts and storage addresses removed, URLs dropped, short."""
+    """The backend's own reason, safe to show (owner 2026-11-24: a bare "could not upload" is a dead end). X3: it
+    passes the full redaction (provider / SDK error names, storage hosts and buckets, image refs, URLs) first; the
+    unredacted detail stays in the private bridge log only."""
     if not detail:
         return ""
     text = _ANY_URL_RE.sub("<address>", redact(str(detail)))
@@ -158,7 +160,8 @@ def as_halofuse_error(exc: BaseException) -> HaloFuseError:
     """C-1 BackendError -> its code + branded user_message; InputPlanError -> HTTP 400 with its message;
     anything else -> a generic branded message.
 
-    Never ``str(exc)`` of a foreign exception: the redacted detail goes to the private bridge log only.
+    Never ``str(exc)`` of a foreign exception or raw backend detail (X3): the redacted detail goes to the private
+    bridge log only.
     """
     if isinstance(exc, HaloFuseError):
         return exc
@@ -170,11 +173,10 @@ def as_halofuse_error(exc: BaseException) -> HaloFuseError:
         return HaloFuseError(getattr(exc, "code", "input_blocked"), str(exc), 400)
     if isinstance(exc, BackendError):
         if exc.detail:
-            _log.info("HaloFuse backend error %s: %s", exc.code, exc.detail)
-        message = exc.user_message
+            _log.info("HaloFuse backend error %s: %s", exc.code, redact(exc.detail))
+        message = redact(exc.user_message) if exc.user_message else brand.message(exc.code)
         reason = _visible_reason(exc.detail)
         if reason and exc.code in _SHOW_REASON_CODES:
-            # owner 2026-11-24: "could not upload the job inputs" alone is a dead end - say why (hosts removed)
             message = f"{message} Reason: {reason}"
         return HaloFuseError(exc.code, message, int(exc.status or 502))
     _log.warning("HaloFuse internal error: %s", redact(f"{type(exc).__name__}: {exc}"))
@@ -827,14 +829,16 @@ class JobWatcher:
         except Exception:  # noqa: BLE001
             detail = None
         if detail:
-            return detail
+            return redact(detail)
         if getattr(job, "status", None) == "smartcompute-interrupted":
             return "The cloud machine was interrupted before the render finished."
         code = getattr(job, "exit_code", None)
         base = f"The cloud render failed (exit code {code})." if code is not None else "The cloud render failed."
-        # owner 2026-11-24: the cloud's own reason (error_message, already redacted by the adapter) was dropped, so a
-        # job that failed seconds after submit said only "The cloud render failed." with no cause
-        reason = _visible_reason(getattr(job, "error_message", None))
+        cloud_msg = getattr(job, "error_message", None)
+        if cloud_msg:
+            _log.info("HaloFuse job %s cloud failure detail: %s", self.job_id, redact(cloud_msg))
+        # owner 2026-11-24: say WHY (no dead end); X3: only after the full redaction
+        reason = _visible_reason(cloud_msg)
         return f"{base} The cloud says: {reason}" if reason else base
 
     def _diagnose(self, job) -> None:
