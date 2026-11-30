@@ -219,8 +219,12 @@ class CloudAdapter:
         self._http = http_client
         self._own_http = http_client is None
         self._closed = False
+        extra = self._public_timeout_kwargs(self._sdk.SparkFuseClient)
         self._client = self._call(self._sdk.SparkFuseClient, host=endpoint, email=credentials.email,
-                                  password=credentials.password)
+                                  password=credentials.password, **extra)
+        # X10 (2026-11-30): when the SDK takes a timeout in its constructor, the long upload timeout is set there
+        # and the private-attribute widening below is never used
+        self._timeout_via_public_api = bool(extra)
 
     # ---- plumbing ------------------------------------------------------------------------------
 
@@ -324,8 +328,30 @@ class CloudAdapter:
     _UPLOAD_WRITE_TIMEOUT_S = 600.0
     _UPLOAD_ATTEMPTS = 3
 
+    @classmethod
+    def _public_timeout_kwargs(cls, client_cls) -> dict:
+        """X10: the SDK constructor's own timeout option, if its real signature has one ({} otherwise). Read from the
+        installed SDK at run time - never assumed."""
+        import inspect
+        try:
+            params = inspect.signature(client_cls).parameters
+        except (TypeError, ValueError):
+            return {}
+        if "timeout" not in params:
+            return {}
+        try:
+            httpx = _import_httpx()
+            return {"timeout": httpx.Timeout(connect=30.0, pool=30.0, read=cls._UPLOAD_WRITE_TIMEOUT_S,
+                                             write=cls._UPLOAD_WRITE_TIMEOUT_S)}
+        except BackendError:
+            return {"timeout": float(cls._UPLOAD_WRITE_TIMEOUT_S)}
+
     def _widen_upload_timeouts(self) -> None:
-        """Raise the write/read timeout of every httpx client the SDK holds (best effort, never raises)."""
+        """Raise the write/read timeout of every httpx client the SDK holds (best effort, never raises).
+        X10: only a FALLBACK for SDK versions whose constructor has no timeout option; skipped otherwise."""
+        if getattr(self, "_timeout_via_public_api", False):
+            return
+        _log.info("SDK has no public timeout option: widening its client timeout (fallback)")
         try:
             import httpx
             seen = set()

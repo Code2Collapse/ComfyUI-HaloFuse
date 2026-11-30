@@ -34,6 +34,27 @@ DEFAULT_CONTAINER_INACTIVITY_S = 1800  # same value as config.DEFAULT_CONTAINER_
 _MODEL_EXTS = (".safetensors", ".ckpt", ".pt", ".pth", ".bin", ".gguf", ".sft", ".onnx")
 
 
+def _apply_model_aliases(workflow: dict) -> tuple[dict, list]:
+    """C2 (2026-11-30): the artist's model aliases (Library > aliases: a local file name -> its cloud library name)
+    applied to an outgoing workflow. Returns the new workflow and the list of changes - never silent: callers
+    record the changes in the job's log. No aliases saved -> the workflow unchanged."""
+    from . import model_library
+    try:
+        aliases = model_library.load_aliases()
+    except Exception:  # noqa: BLE001 - an unreadable alias file must not block a render
+        _log.warning("model aliases could not be read; sending model names unchanged")
+        return workflow, []
+    if not aliases:
+        return workflow, []
+    return model_library.apply_aliases(workflow, aliases)
+
+
+def _alias_note(changes: list) -> str:
+    shown = ", ".join(f"{c['from']} -> {c['to']}" for c in changes[:5])
+    more = f" (+{len(changes) - 5} more)" if len(changes) > 5 else ""
+    return f"Model aliases applied: {shown}{more}."
+
+
 def _normalize_model_paths(prompt: dict) -> None:
     """Convert Windows backslashes to forward slashes in model-path inputs.
 
@@ -423,6 +444,7 @@ def submit_render(workflow: dict, *, instance_type: str | None = None, render_re
     policy = policy or lifecycle.default_policy(settings)
     costmod.check_daily_cap(store, settings, time.time())
     _normalize_model_paths(workflow)
+    workflow, alias_changes = _apply_model_aliases(workflow)
     workflow, auto_added = with_auto_previews(workflow, settings)
     workflow, latent_added = with_latent_checkpoints(workflow, settings)
     sku = instance_type or settings.get("instance_type")
@@ -453,6 +475,8 @@ def submit_render(workflow: dict, *, instance_type: str | None = None, render_re
         with _CLIENT_REF_LOCK:
             _CLIENT_REFS[client_ref] = job_id
     store.write_file(job_id, "workflow.json", wf_text)
+    if alias_changes:
+        store.append_event(job_id, "note", text=_alias_note(alias_changes), data={"model_aliases": alias_changes})
     if auto_added:
         store.append_event(job_id, "note", text=f"Auto-preview: {len(auto_added)} one-frame preview(s) added to the "
                                                 f"cloud copy of the workflow (your graph is unchanged).",

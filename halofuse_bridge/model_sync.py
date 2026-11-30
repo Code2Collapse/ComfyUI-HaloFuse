@@ -319,6 +319,7 @@ def check_models(workflows: list[dict], settings: dict | None = None, *, node_de
         # Same normalization the submit path applies, so the checked remote path
         # is exactly what the cloud workflow will request.
         jobs._normalize_model_paths(wf)
+        wf, _alias_changes = jobs._apply_model_aliases(wf)      # C2: check what the cloud will request
         for ref in workflow_analysis.discover_models(wf, node_defs=node_defs, index=index):
             if ref.key() not in seen:
                 seen.add(ref.key())
