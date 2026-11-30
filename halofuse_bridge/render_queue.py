@@ -564,6 +564,7 @@ class QueueRunner:
             for it in batch:
                 wf = json.loads(self.store.read_file(self.qid, it["workflow_path"]))
                 jobs._normalize_model_paths(wf)
+                wf, _ = jobs.with_latent_checkpoints(wf, self.settings)
                 entries.append({"workflow": wf, "batch_count": it["render_repeats"]})
             jobs._record_rate(self.store, chunk_id, self.backend, sku)
             manifest = {"workflows": entries}

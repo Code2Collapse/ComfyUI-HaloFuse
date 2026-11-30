@@ -75,6 +75,17 @@ export class Panel {
     this.consentBox = H("div");
     this.jobBox = H("div", { attrs: { "aria-live": "off" } });
     this.queueBox = H("div");
+    this._renameItem = null;
+    this._renameIn = H("input", { className: "hf-input", type: "text", id: `hf-qrename-${uid}`, placeholder: "New item name…",
+      attrs: { "aria-label": "New queue item name" } });
+    this._renameIn.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") { ev.preventDefault(); this._commitQueueRename(); }
+      else if (ev.key === "Escape") { ev.preventDefault(); this._closeQueueRename(); }
+    });
+    this.renameBox = H("div", { className: "hf-row", hidden: true, style: { marginTop: "6px" } },
+      H("div", { className: "hf-grow" }, this._renameIn),
+      H("button", { className: "hf-btn hf-primary", type: "button", text: "Save", onclick: () => this._commitQueueRename() }),
+      H("button", { className: "hf-btn", type: "button", text: "Cancel", onclick: () => this._closeQueueRename() }));
     this.recentBox = H("div");
     this.recoverInput = H("input", { className: "hf-input", type: "text", placeholder: "Job id…", attrs: { "aria-label": "Job id to recover" } });
 
@@ -86,6 +97,17 @@ export class Panel {
     const autoUp = H("input", { type: "checkbox", id: `hf-autoup-${uid}` });
     const autoDown = H("input", { type: "checkbox", id: `hf-autodown-${uid}` });
     const askAbove = H("input", { className: "hf-input", type: "number", id: `hf-askabove-${uid}`, min: "0", step: "1" });
+    // B5/D3/F2: spend limits, max runtime, launch preset, OOM recovery ladder, latent checkpoint opt-in
+    const dailyCap = H("input", { className: "hf-input", type: "number", id: `hf-dailycap-${uid}`, min: "0", step: "0.01", placeholder: "No limit" });
+    const jobCap = H("input", { className: "hf-input", type: "number", id: `hf-jobcap-${uid}`, min: "0", step: "0.01", placeholder: "No limit" });
+    const maxRuntime = H("input", { className: "hf-input", type: "number", id: `hf-maxruntime-${uid}`, min: "60", max: "604800", step: "60", value: "21600" });
+    const launchPreset = H("select", { className: "hf-select", id: `hf-preset-${uid}` },
+      H("option", { value: "safe", text: "Safe (stock ComfyUI settings)" }),
+      H("option", { value: "fast", text: "Fast (--fast optimizations)" }),
+      H("option", { value: "max_memory", text: "Max Memory (aggressive offloading, tiled decode)" }),
+      H("option", { value: "debug", text: "Debug (verbose logging, synchronous CUDA)" }));
+    const oomLadder = H("input", { className: "hf-input", type: "text", id: `hf-oomladder-${uid}`, placeholder: "default (or off, resubmit_cached, decode_tiled, decode_from_latent)" });
+    const latentCheck = H("input", { type: "checkbox", id: `hf-latentcheck-${uid}` });
     const hfToken = H("input", { className: "hf-input", type: "password", id: `hf-hftoken-${uid}`, autocomplete: "off",
       placeholder: "hf_…", attrs: { spellcheck: "false" } });
     const hfTokenHint = H("div", { className: "hf-hint" });
@@ -104,7 +126,8 @@ export class Panel {
       libHint.textContent = v && !v.startsWith("/") ? "The path must start with “/”." : "";
       libHint.className = `hf-hint${v && !v.startsWith("/") ? " hf-tone-warning" : ""}`;
     });
-    this.adv = { lib, affinity, guard, autoUp, autoDown, askAbove, hfTokenHint, runtime, runtimeHint, noCache, autoPrev, byName };
+    this.adv = { lib, affinity, guard, autoUp, autoDown, askAbove, dailyCap, jobCap, maxRuntime, launchPreset, oomLadder, latentCheck, hfTokenHint, runtime, runtimeHint, noCache, autoPrev, byName };
+    const LADDER_STEPS = ["resubmit_cached", "decode_tiled", "decode_from_latent"];
     const saveAdv = H("button", { className: "hf-btn", type: "button", text: "Save settings", onclick: () => {
       const v = lib.value.trim();
       if (v && !v.startsWith("/")) { this.ctl.say("The cloud model library path must start with “/”.", "warning"); return; }
@@ -114,10 +137,38 @@ export class Panel {
         this.ctl.say("The by-name folder must be a folder inside ComfyUI's output folder (or empty to switch it off).", "warning");
         return;
       }
+      const dailyRaw = String(dailyCap.value ?? "").trim();
+      const dailyVal = dailyRaw === "" ? null : Number(dailyRaw);
+      if (dailyVal !== null && (!Number.isFinite(dailyVal) || dailyVal < 0)) {
+        this.ctl.say("The daily spend limit must be 0 or more (or empty for no limit).", "warning");
+        return;
+      }
+      const jobRaw = String(jobCap.value ?? "").trim();
+      const jobVal = jobRaw === "" ? null : Number(jobRaw);
+      if (jobVal !== null && (!Number.isFinite(jobVal) || jobVal < 0)) {
+        this.ctl.say("The per-job cost limit must be 0 or more (or empty for no limit).", "warning");
+        return;
+      }
+      const rtRaw = String(maxRuntime.value ?? "").trim();
+      const rtVal = rtRaw === "" ? 21600 : Number(rtRaw);
+      if (!Number.isInteger(rtVal) || rtVal < 60 || rtVal > 604800) {
+        this.ctl.say("Maximum runtime must be a whole number between 60 and 604800 seconds.", "warning");
+        return;
+      }
+      const ladder = String(oomLadder.value ?? "").trim();
+      if (ladder && ladder !== "off") {
+        const parts = ladder.split(",");
+        if (parts.some((p) => !LADDER_STEPS.includes(p))) {
+          this.ctl.say("OOM recovery ladder must be empty, “off”, or comma-separated steps from: resubmit_cached, decode_tiled, decode_from_latent.", "warning");
+          return;
+        }
+      }
       const a = Number(askAbove.value);
       const prefs = { assets_library_path: v, image_affinity: affinity.value, upload_guard_gb: g >= 0 ? g : 50,
                       auto_upload_models: autoUp.checked, auto_download_models: autoDown.checked,
                       download_ask_above_gb: Number.isFinite(a) && a >= 0 ? a : 20,
+                      daily_spend_cap_usd: dailyVal, max_job_cost_usd: jobVal, max_runtime_seconds: rtVal,
+                      launch_preset: launchPreset.value, oom_ladder: ladder, latent_checkpoints: latentCheck.checked,
                       ignore_cache: noCache.checked, auto_preview: autoPrev.value, organized_output_dir: folder };
       if (!runtime.disabled) prefs.runtime_image = runtime.value;
       this.ctl.saveAdvanced(prefs);
@@ -134,7 +185,7 @@ export class Panel {
       this.message, this.checkBox, this.consentBox, this.jobBox,
       this.warm.el,
       this.account.el,
-      H("details", { className: "hf-section" }, H("summary", { text: "Queue" }), this.queueBox),
+      H("details", { className: "hf-section" }, H("summary", { text: "Queue" }), this.queueBox, this.renameBox),
       H("details", { className: "hf-section", ontoggle: (e) => { if (e.target.open) this.ctl.loadRecent(); } },
         H("summary", { text: "Recent jobs" }), this.recentBox,
         H("div", { className: "hf-row", style: { marginTop: "8px" } }, H("div", { className: "hf-grow" }, this.recoverInput),
@@ -148,6 +199,14 @@ export class Panel {
         field("Cloud model library path", lib, libHint), field("Machine placement", affinity),
         field("Largest automatic model upload (GB)", guard),
         field("Cloud runtime", runtime, runtimeHint),
+        field("Daily spend limit (USD, empty = no limit)", dailyCap),
+        field("Per-job cost limit (USD, empty = no limit)", jobCap),
+        field("Maximum runtime per job (seconds, 60 – 604800)", maxRuntime),
+        field("Launch preset", launchPreset),
+        field("Out-of-memory recovery ladder", oomLadder,
+          H("div", { className: "hf-hint", text: "Empty = preset default; “off” disables recovery; or comma-separated: resubmit_cached, decode_tiled, decode_from_latent." })),
+        H("label", { className: "hf-field hf-check", htmlFor: latentCheck.id }, latentCheck,
+          H("span", { text: "Save latent checkpoints before VAE decode (recovers from decode out-of-memory without re-sampling)" })),
         H("label", { className: "hf-field hf-check", htmlFor: autoUp.id }, autoUp,
           H("span", { text: "Upload missing models automatically (same folders as on this computer)" })),
         H("label", { className: "hf-field hf-check", htmlFor: autoDown.id }, autoDown,
@@ -176,6 +235,7 @@ export class Panel {
     this.account.load();
     this.warm.start();
     this.liveHost.refresh();
+    this.ctl.reattachTransfers?.();
     this.update();
   }
 
@@ -194,6 +254,12 @@ export class Panel {
       this.adv.autoUp.checked = st.settings.auto_upload_models !== false;
       this.adv.autoDown.checked = st.settings.auto_download_models !== false;
       this.adv.askAbove.value = st.settings.download_ask_above_gb ?? 20;
+      this.adv.dailyCap.value = st.settings.daily_spend_cap_usd ?? "";
+      this.adv.jobCap.value = st.settings.max_job_cost_usd ?? "";
+      this.adv.maxRuntime.value = String(st.settings.max_runtime_seconds ?? 21600);
+      this.adv.launchPreset.value = ["safe", "fast", "max_memory", "debug"].includes(st.settings.launch_preset) ? st.settings.launch_preset : "safe";
+      this.adv.oomLadder.value = typeof st.settings.oom_ladder === "string" ? st.settings.oom_ladder : "";
+      this.adv.latentCheck.checked = st.settings.latent_checkpoints === true;
       this.adv.noCache.checked = st.settings.ignore_cache === true;
       this.adv.autoPrev.value = AUTO_PREVIEW_MODES.some(([k]) => k === st.settings.auto_preview) ? st.settings.auto_preview : "off";
       this.adv.byName.value = typeof st.settings.organized_output_dir === "string" ? st.settings.organized_output_dir : "HaloFuse/by-name";
@@ -364,16 +430,31 @@ export class Panel {
   _renderConsent(st) {
     const H = this.H;
     clear(this.consentBox);
-    if (st.fetch) {
-      const files = st.fetch.files || [];
-      const total = files.reduce((s, f) => s + (f.size || 0), 0);
-      const got = files.reduce((s, f) => s + (f.status === "done" ? (f.size || 0) : (f.received || 0)), 0);
-      const cur = files.find((f) => f.status === "downloading") || files.find((f) => f.status === "queued");
-      this.consentBox.append(H("div", { className: "hf-consent" },
-        H("div", { text: `Downloading models: ${fmtBytes(got)} of ${total ? fmtBytes(total) : "unknown size"}` }),
-        cur ? H("div", { className: "hf-hint", text: `${cur.name} from ${cur.label}` }) : null,
-        H("div", { className: `hf-bar${total ? "" : " hf-indeterminate"}` }, H("div", { style: { width: `${total ? Math.floor((got / total) * 100) : 0}%` } })),
-        H("div", {}, H("button", { className: "hf-btn hf-danger", type: "button", text: "Cancel download", onclick: () => this.ctl.cancelFetch() }))));
+    const fetches = st.fetches?.length ? st.fetches : (st.fetch ? [st.fetch] : []);
+    const uploads = st.uploads?.length ? st.uploads : (st.upload ? [st.upload] : []);
+    if (fetches.length || uploads.length) {
+      for (const fch of fetches) {
+        const files = fch.files || [];
+        const total = files.reduce((s, f) => s + (f.size || 0), 0);
+        const got = files.reduce((s, f) => s + (f.status === "done" ? (f.size || 0) : (f.received || 0)), 0);
+        const cur = files.find((f) => f.status === "downloading") || files.find((f) => f.status === "queued");
+        this.consentBox.append(H("div", { className: "hf-consent", dataset: { transferKind: "fetch", transferId: fch.fetch_id || "" } },
+          H("div", { text: `Downloading models: ${fmtBytes(got)} of ${total ? fmtBytes(total) : "unknown size"}` }),
+          cur ? H("div", { className: "hf-hint", text: `${cur.name} from ${cur.label || "its source"}` }) : null,
+          H("div", { className: `hf-bar${total ? "" : " hf-indeterminate"}` }, H("div", { style: { width: `${total ? Math.floor((got / total) * 100) : 0}%` } })),
+          H("div", {}, H("button", { className: "hf-btn hf-danger", type: "button", text: "Cancel download", onclick: () => this.ctl.cancelFetch(fch.fetch_id) }))));
+      }
+      for (const up of uploads) {
+        const files = up.files || [];
+        const total = files.reduce((s, f) => s + (f.size || 0), 0);
+        const sent = files.reduce((s, f) => s + (f.status === "done" ? (f.size || 0) : (f.sent || 0)), 0);
+        const cur = files.find((f) => f.status === "uploading") || files.find((f) => f.status === "queued");
+        this.consentBox.append(H("div", { className: "hf-consent", dataset: { transferKind: "upload", transferId: up.upload_id || "" } },
+          H("div", { text: `Uploading models: ${fmtBytes(sent)} of ${fmtBytes(total)}` }),
+          cur ? H("div", { className: "hf-hint", text: cur.name }) : null,
+          H("div", { className: "hf-bar" }, H("div", { style: { width: `${total ? Math.floor((sent / total) * 100) : 0}%` } })),
+          H("div", {}, H("button", { className: "hf-btn hf-danger", type: "button", text: "Cancel upload", onclick: () => this.ctl.cancelUpload(up.upload_id) }))));
+      }
       return;
     }
     if (st.capacityAsk) {
@@ -402,16 +483,6 @@ export class Panel {
         H("button", { className: "hf-btn", type: "button", text: "Cancel", onclick: () => this.ctl.fetchCancel() }));
       this.consentBox.append(H("div", { className: "hf-consent", attrs: { role: "group", "aria-label": "Models to download" } },
         H("strong", { text: "These models are missing here and in the cloud library: download them?" }), list, btns));
-      return;
-    }
-    if (st.upload) {
-      const files = st.upload.files || [];
-      const total = files.reduce((s, f) => s + (f.size || 0), 0);
-      const sent = files.reduce((s, f) => s + (f.status === "done" ? (f.size || 0) : (f.sent || 0)), 0);
-      this.consentBox.append(H("div", { className: "hf-consent" },
-        H("div", { text: `Uploading models: ${fmtBytes(sent)} of ${fmtBytes(total)}` }),
-        H("div", { className: "hf-bar" }, H("div", { style: { width: `${total ? Math.floor((sent / total) * 100) : 0}%` } })),
-        H("div", {}, H("button", { className: "hf-btn hf-danger", type: "button", text: "Cancel upload", onclick: () => this.ctl.cancelUpload() }))));
       return;
     }
     const c = st.consent;
@@ -504,6 +575,26 @@ export class Panel {
     this.jobBox.append(card);
   }
 
+  _openQueueRename(it) {
+    this._renameItem = { itemId: it.item_id, orig: it.label || "" };
+    this._renameIn.value = it.label || "";
+    this.renameBox.hidden = false;
+    try { this._renameIn.focus(); } catch { /* not focusable in tests */ }
+  }
+
+  _closeQueueRename() {
+    this._renameItem = null;
+    this.renameBox.hidden = true;
+  }
+
+  _commitQueueRename() {
+    const cur = this._renameItem;
+    if (!cur) return;
+    const next = this._renameIn.value.trim();
+    this._closeQueueRename();
+    if (next && next !== cur.orig) this.ctl.queueOp("rename", cur.itemId, next);
+  }
+
   _renderQueue(st) {
     const H = this.H;
     const s = this.session;
@@ -513,22 +604,28 @@ export class Panel {
       const items = live.items || [];
       const list = H("div", { className: "hf-list" });
       const pendingIds = items.filter((it) => it.status === "pending" || it.status === "queued").map((it) => it.item_id);
+      const canPatch = typeof this.api?.patchQueueItem === "function";
+      const canAppend = typeof this.api?.appendQueueItems === "function";
+      if (this._renameItem && (isTerminal(live) || !pendingIds.includes(this._renameItem.itemId))) this._closeQueueRename();
       for (const it of items) {
         const pend = pendingIds.includes(it.item_id);
         const sti = statusInfo(it.status);
         list.append(H("div", { className: "hf-item" },
           H("span", { className: "hf-grow", title: it.error || it.label, text: `${it.index + 1}. ${it.label} · ×${it.render_repeats}${it.outputs_available ? " · outputs ready" : ""}` }),
           H("span", { className: `hf-tone-${sti.tone}`, text: sti.label }),
+          pend && canPatch ? H("button", { className: "hf-btn hf-icon hf-ghost", type: "button", text: "✎", title: "Rename item", attrs: { "aria-label": `Rename ${it.label}` }, onclick: () => this._openQueueRename(it) }) : null,
           pend ? H("button", { className: "hf-btn hf-icon hf-ghost", type: "button", text: "↑", attrs: { "aria-label": `Move ${it.label} up` }, onclick: () => this.ctl.queueOp("move", it.item_id, -1) }) : null,
           pend ? H("button", { className: "hf-btn hf-icon hf-ghost", type: "button", text: "↓", attrs: { "aria-label": `Move ${it.label} down` }, onclick: () => this.ctl.queueOp("move", it.item_id, 1) }) : null,
-          pend ? H("button", { className: "hf-btn hf-icon hf-ghost", type: "button", text: "⟳", title: "Replace with the current graph", attrs: { "aria-label": `Replace ${it.label} with the current graph` }, onclick: () => this.ctl.queueOp("replace", it.item_id) }) : null,
+          pend && canPatch ? H("button", { className: "hf-btn hf-icon hf-ghost", type: "button", text: "⟳", title: "Replace with the current graph", attrs: { "aria-label": `Replace ${it.label} with the current graph` }, onclick: () => this.ctl.queueOp("replace", it.item_id) }) : null,
           pend ? H("button", { className: "hf-btn hf-icon hf-ghost", type: "button", text: "✕", attrs: { "aria-label": `Remove ${it.label}` }, onclick: () => this.ctl.queueOp("remove", it.item_id) }) : null));
       }
       const paused = live.paused || live.status === "paused";
       this.queueBox.append(list, H("div", { className: "hf-row" },
+        !isTerminal(live) && canAppend ? H("button", { className: "hf-btn", type: "button", text: "Add open workflow", disabled: st.busy, onclick: () => this.ctl.queueOp("append") }) : null,
         !isTerminal(live) ? H("button", { className: "hf-btn", type: "button", text: paused ? "Resume queue" : "Pause queue", onclick: () => this.ctl.queueOp(paused ? "resume" : "pause") }) : null));
       return;
     }
+    this._closeQueueRename();
     const q = st.queueDraft;
     const list = H("div", { className: "hf-list" });
     if (!q.length) list.append(H("div", { className: "hf-hint", style: { margin: 0 }, text: "Add the open workflow, switch workflows and add more, then run them back to back on one GPU." }));

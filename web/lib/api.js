@@ -176,6 +176,7 @@ export function createApi(fetchImpl) {
     pauseQueue: (id) => post(`${Q(id)}/pause`),
     resumeQueue: (id) => post(`${Q(id)}/resume`),
     reorderQueue: (id, itemIds) => post(`${Q(id)}/reorder`, { item_ids: itemIds }),
+    appendQueueItems: (id, items) => post(`${Q(id)}/items`, { items }),
     patchQueueItem: (qid, itemId, patch) => call("PATCH", `${Q(qid)}/items/${enc(itemId)}`, patch),
     deleteQueueItem: (qid, itemId) => call("DELETE", `${Q(qid)}/items/${enc(itemId)}`),
   });

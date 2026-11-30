@@ -396,7 +396,7 @@ def _stop_jobs(store: JobStore, rec: dict) -> None:
         try:
             if job.get("kind") == "chunk" and job.get("parent_id"):
                 from . import render_queue
-                render_queue.cancel_queue(job["parent_id"], "now")
+                render_queue.cancel_queue(job["parent_id"], "now", store=store)
             else:
                 lifecycle.request_cancel(jid, "now", "warm_shutdown", store=store)
             _note(store, rec["job_id"], f"Stopping {job.get('label') or 'a render'} that was still running on it.",

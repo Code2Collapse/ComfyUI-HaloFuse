@@ -64,7 +64,7 @@
     "Fannovel16/comfyui_controlnet_aux": {
      "commit": null,
      "version": "1.1.5",
-     "content_sha256": null
+     "content_sha256": "e69df8f665352a184129b1c0ce12aa72672987c3b79837db7d210ea045f48f5b"
     },
     "yolain/ComfyUI-Easy-Use": {
      "commit": null,

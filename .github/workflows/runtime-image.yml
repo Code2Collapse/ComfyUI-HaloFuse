@@ -147,6 +147,7 @@ jobs:
           build-args: |
             PROFILE=${{ env.PROFILE }}
             ATTENTION=${{ env.ATTENTION }}
+            REQUIRE_HASHES=1
           outputs: type=local,dest=out/smoke
           cache-from: ${{ steps.plan.outputs.cache_from }}
           cache-to: ${{ steps.plan.outputs.cache_to }}
@@ -169,6 +170,7 @@ jobs:
           build-args: |
             PROFILE=${{ env.PROFILE }}
             ATTENTION=${{ env.ATTENTION }}
+            REQUIRE_HASHES=1
           outputs: type=local,dest=out/snapshot
           cache-from: ${{ steps.plan.outputs.cache_from }}
 
@@ -184,6 +186,7 @@ jobs:
           build-args: |
             PROFILE=${{ env.PROFILE }}
             ATTENTION=${{ env.ATTENTION }}
+            REQUIRE_HASHES=1
           push: ${{ steps.plan.outputs.push == 'true' }}
           provenance: false
           tags: ${{ steps.meta.outputs.tags }}

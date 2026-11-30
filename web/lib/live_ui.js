@@ -1,6 +1,7 @@
 // HaloFuse Live ComfyUI (L9.345): the "Open Live ComfyUI" button and its status block (state, GPU, runtime, cost,
 // Stop). Side-effect-free ES module: nothing runs at import; polling runs only while a session is active.
 import { bindH } from "./dom.js";
+import { fmtUsd } from "./format.js";
 
 export const LIVE_POLL_MS = 5000;
 
@@ -9,7 +10,7 @@ export function liveText(v) {
   const parts = [{ starting: "Starting the live ComfyUI…", running: "Live ComfyUI is running", stopping: "Stopping…" }[v.state] || v.state];
   if (v.gpu_name || v.instance_type) parts.push(v.gpu_name || v.instance_type);
   if (v.runtime_s != null) parts.push(`${Math.floor(v.runtime_s / 60)} min`);
-  if (v.cost_usd != null) parts.push(`about $${Number(v.cost_usd).toFixed(2)}`);
+  if (v.cost_usd != null) parts.push(`about ${fmtUsd(Number(v.cost_usd))}`);
   if (v.state === "running" && v.idle_warning) parts.push(`idle: stops in ${Math.ceil((v.idle_remaining_s || 0) / 60)} min`);
   return parts.join(" · ");
 }

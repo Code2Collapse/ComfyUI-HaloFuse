@@ -420,9 +420,11 @@ def submit_render(workflow: dict, *, instance_type: str | None = None, render_re
         if known and store.get(known):
             return store.get(known)
     settings = _load_settings()
+    policy = policy or lifecycle.default_policy(settings)
     costmod.check_daily_cap(store, settings, time.time())
     _normalize_model_paths(workflow)
     workflow, auto_added = with_auto_previews(workflow, settings)
+    workflow, latent_added = with_latent_checkpoints(workflow, settings)
     sku = instance_type or settings.get("instance_type")
     repeats = _batch_count({"batch_count": render_repeats if render_repeats is not None
                             else settings.get("batch_count")})
@@ -455,6 +457,10 @@ def submit_render(workflow: dict, *, instance_type: str | None = None, render_re
         store.append_event(job_id, "note", text=f"Auto-preview: {len(auto_added)} one-frame preview(s) added to the "
                                                 f"cloud copy of the workflow (your graph is unchanged).",
                            data={"auto_preview": auto_added})
+    if latent_added:
+        store.append_event(job_id, "note", text=f"Latent checkpoints: {len(latent_added)} SaveLatent node(s) added "
+                                                "to the cloud copy before VAE decode (your graph is unchanged).",
+                           data={"latent_checkpoints": len(latent_added)})
     store.append_event(job_id, "note", text=f"Render created on {sku} ({repeats} render repeat(s), "
                                             f"maximum runtime {max_rt} s).")
     def send(handle):
@@ -547,6 +553,23 @@ def with_auto_previews(workflow: dict, settings: dict) -> tuple[dict, list]:
         return workflow, []
 
 
+def with_latent_checkpoints(workflow: dict, settings: dict) -> tuple[dict, list]:
+    """Opt-in F2: add SaveLatent before core VAE decode nodes on the cloud copy; unchanged when off or on error."""
+    if settings.get("latent_checkpoints") is not True:
+        return workflow, []
+    try:
+        from . import draft, routes_preflight
+        from . import workflow_analysis as wa
+        snap = wa.load_snapshot(routes_preflight.runtime_snapshot_profile(settings))
+        res = draft.insert_latent_checkpoints(workflow, snapshot=snap)
+        if res.problems or not res.changes:
+            return workflow, []
+        return res.workflow, res.changes
+    except Exception as exc:  # noqa: BLE001 - a recovery helper never blocks the render
+        _log.warning("HaloFuse latent checkpoints skipped (%s)", type(exc).__name__)
+        return workflow, []
+
+
 _UI_WORKFLOW_MAX = 8 * 1024 * 1024
 
 
@@ -598,7 +621,7 @@ def _attach_cloud_job(store: JobStore, job_id: str, ref, sku: str, *, policy=Non
     store.append_event(job_id, "submit", text="Submitted to the HaloFuse cloud.",
                        data={"cloud_job_id": cid, "instance_type": sku})
     if (rec.get("cancel") or {}).get("state") == "cancel_requested" and rec["cancel"].get("mode") == "now":
-        lifecycle._issue_backend_cancel(store, job_id)  # Stop was pressed while the render was being submitted
+        lifecycle._issue_backend_cancel(store, job_id, policy=policy)  # Stop was pressed while the render was being submitted
     else:
         lifecycle._advance(store, job_id, lifecycle._provider_state(getattr(ref, "status", None), False))
     if start_watcher:

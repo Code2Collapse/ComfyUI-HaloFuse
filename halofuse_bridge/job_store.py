@@ -176,7 +176,7 @@ def _summary(rec: dict) -> dict:
         "created_at": rec.get("created_at"), "updated_at": rec.get("updated_at"),
         "state": rec.get("state"), "terminal": bool(rec.get("terminal")),
         "cloud_job_ids": list((rec.get("cloud") or {}).get("job_ids") or []),
-        "cost_usd": None if amount is None else round(float(amount), 2), "client_ref": rec.get("client_ref"),
+        "cost_usd": None if amount is None else round(float(amount), 4), "client_ref": rec.get("client_ref"),
     }
 
 

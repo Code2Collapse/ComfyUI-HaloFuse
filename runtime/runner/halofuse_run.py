@@ -711,6 +711,33 @@ def stage_input_directory():
 
     if STAGED_INPUT_DIR.exists():
         shutil.rmtree(STAGED_INPUT_DIR)
+
+    # F7: check free space in the target tmp dir before copying /input so a full
+    # disk fails up front with needed vs free instead of crashing mid-copy.
+    needed = 0
+    for dirpath, dirnames, filenames in os.walk(input_root):
+        ignored = set(ignore_models(dirpath, list(dirnames) + list(filenames)))
+        if ignored:
+            dirnames[:] = [d for d in dirnames if d not in ignored]
+        for name in filenames:
+            if name in ignored:
+                continue
+            try:
+                needed += (Path(dirpath) / name).stat().st_size
+            except OSError:
+                pass
+    probe = STAGED_INPUT_DIR.parent
+    while not probe.exists() and probe.parent != probe:
+        probe = probe.parent
+    try:
+        free = shutil.disk_usage(probe).free
+    except OSError:
+        free = None
+    if free is not None and needed > free:
+        die(2, f"not enough free space in {probe} to stage {INPUT_DIR} to {STAGED_INPUT_DIR}: "
+               f"need {needed:,} bytes ({needed / 2**20:.1f} MiB), "
+               f"only {free:,} bytes ({free / 2**20:.1f} MiB) free")
+
     try:
         shutil.copytree(input_root, STAGED_INPUT_DIR, ignore=ignore_models)
         # The mount is read-only, and copytree keeps those modes. ComfyUI has
@@ -1286,7 +1313,7 @@ def _decode_from_latent(workflow, candidate, targets=None):
     return entry
 
 
-def report_outputs():
+def report_outputs(allow_empty=False):
     _CTX.phase("collect_outputs", "start")
     for old, new in hf_outputs.fix_windows_names(OUTPUT_DIR):
         log(f"output name with a Windows backslash moved into its folder: {old.name} -> "
@@ -1297,7 +1324,7 @@ def report_outputs():
         log(f"output: {f.relative_to(OUTPUT_DIR)} ({size:,} bytes)")
         _CTX.output(f.relative_to(OUTPUT_DIR).as_posix(), size, hf_outputs.kind_of(f))
     _CTX.phase("collect_outputs", "end")
-    if not files:
+    if not files and not allow_empty:
         die(5, "workflow completed but wrote nothing to /output — "
                "does the workflow contain a save node?")
     return files
@@ -1714,6 +1741,11 @@ def _run():
             files = report_outputs()
             log(f"job complete: {len(files)} file(s) in {OUTPUT_DIR}")
     except hf_sup.Cancelled:
+        if manifest is None:
+            try:
+                report_outputs(allow_empty=True)
+            except Exception as err:  # noqa: BLE001 - never mask the cancel exit
+                log(f"partial output collection failed on cancel ({err})")
         die(1, "job cancelled by a stop signal; partial outputs were kept",
             {"code": "cancelled", "message": hf_classify.message_for("cancelled")})
     finally:

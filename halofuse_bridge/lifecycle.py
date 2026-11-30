@@ -106,17 +106,25 @@ def policy_from_settings(settings: dict | None) -> LifecyclePolicy:
     return policy
 
 
-_POLICY = LifecyclePolicy()
+_POLICY: LifecyclePolicy | None = None
 
 
 def set_default_policy(policy: LifecyclePolicy | None) -> None:
     """Tests only."""
     global _POLICY
-    _POLICY = policy or LifecyclePolicy()
+    _POLICY = policy
 
 
-def default_policy() -> LifecyclePolicy:
-    return _POLICY
+def default_policy(settings: dict | None = None) -> LifecyclePolicy:
+    if _POLICY is not None:
+        return _POLICY
+    if settings is None:
+        try:
+            from .jobs import _load_settings
+            settings = _load_settings()
+        except Exception:  # noqa: BLE001 - outside a configured settings dir, fall back to defaults
+            settings = None
+    return policy_from_settings(settings)
 
 
 # ---- backend access (C-1) ---------------------------------------------------------------------------------------
@@ -932,6 +940,7 @@ def boot(store: JobStore | None = None, settings: dict | None = None, *, policy:
          reconcile: bool = True) -> dict:
     """Reattach after a (re)start (C-2 §5.4). Idempotent per store. Never raises."""
     store = _store(store)
+    policy = policy or default_policy(settings)
     with _BOOT_LOCK:
         if id(store) in _BOOTED:
             return {"skipped": True}

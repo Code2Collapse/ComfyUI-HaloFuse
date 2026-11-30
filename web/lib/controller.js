@@ -37,9 +37,11 @@ export class Controller {
     this.state = {
       settings: null, skus: [], skuError: null, instanceType: "", rate: null, rateLoading: false,
       previewMode: "final", previewMethod: "latent2rgb", previewMethods: null, renderRepeats: 1, busy: false, message: null,
-      preflight: null, consent: null, draft: null, upload: null, fetch: null, fetchConsent: null, capacityAsk: null,
-      queueDraft: [], recent: [], recentError: null,
+      preflight: null, consent: null, draft: null, upload: null, uploads: [], fetch: null, fetches: [],
+      fetchConsent: null, capacityAsk: null, queueDraft: [], recent: [], recentError: null,
     };
+    this._watchingUploads = new Set();
+    this._watchingFetches = new Set();
     this._subs = new Set();
     session.subscribe((what) => { if (what === "job" || what === "attach" || what === "detach") this._emit(); });
   }
@@ -53,7 +55,7 @@ export class Controller {
 
   async init() {
     await this.loadSettings();
-    await Promise.all([this.loadSkus(), this.reattach(), this.loadRecent(), this.loadPreviewMethods()]);
+    await Promise.all([this.loadSkus(), this.reattach(), this.reattachTransfers(), this.loadRecent(), this.loadPreviewMethods()]);
   }
 
   async loadSettings() {
@@ -192,6 +194,55 @@ export class Controller {
       const j = (jobs.jobs || []).find((x) => !isTerminal(x) && x.kind !== "chunk");
       if (j) { this.session.attach(j.job_id, "job"); this.say("Reattached to a running render.", "active"); }
     } catch { /* nothing to reattach */ }
+  }
+
+  /** H1: re-attach progress rows for in-flight model uploads and downloads on panel load / reconnect. */
+  reattachTransfers() {
+    if (this._reattachingTransfers) return this._reattachingTransfers;
+    const isInFlight = (x) => x && (x.status === "queued" || x.status === "running");
+    const entries = (obj, idKey) => {
+      if (!obj) return [];
+      if (Array.isArray(obj)) return obj.map((v) => ({ ...(v || {}) })).filter((v) => v[idKey]);
+      if (typeof obj === "object") return Object.entries(obj).map(([id, v]) => ({ [idKey]: id, ...(v || {}) }));
+      return [];
+    };
+    const tasks = [];
+    if (typeof this.api?.listModelUploads === "function") {
+      tasks.push(this.api.listModelUploads().then((res) => {
+        for (const u of entries(res?.uploads, "upload_id").filter(isInFlight)) {
+          if (this._watchingUploads.has(u.upload_id)) continue;
+          this._upsertTransfer("uploads", "upload_id", u);
+          this._watchUpload(u.upload_id, null, { reattach: true });
+        }
+      }).catch(() => {}));
+    }
+    if (typeof this.api?.listModelFetches === "function") {
+      tasks.push(this.api.listModelFetches().then((res) => {
+        for (const f of entries(res?.fetches, "fetch_id").filter(isInFlight)) {
+          if (this._watchingFetches.has(f.fetch_id)) continue;
+          this._upsertTransfer("fetches", "fetch_id", f);
+          this._watchFetch(f.fetch_id, null, { reattach: true });
+        }
+      }).catch(() => {}));
+    }
+    const p = Promise.all(tasks).finally(() => { this._reattachingTransfers = null; });
+    this._reattachingTransfers = p;
+    return p;
+  }
+
+  _upsertTransfer(listKey, idKey, item) {
+    const singleKey = listKey === "uploads" ? "upload" : "fetch";
+    const list = (this.state[listKey] || []).slice();
+    const idx = list.findIndex((x) => x[idKey] === item[idKey]);
+    if (idx >= 0) list[idx] = item;
+    else list.push(item);
+    this._set({ [listKey]: list, [singleKey]: list[0] || null });
+  }
+
+  _removeTransfer(listKey, idKey, id, extra = {}) {
+    const singleKey = listKey === "uploads" ? "upload" : "fetch";
+    const list = (this.state[listKey] || []).filter((x) => x[idKey] !== id);
+    this._set({ [listKey]: list, [singleKey]: list[0] || null, ...extra });
   }
 
   async loadRecent() {
@@ -400,21 +451,38 @@ export class Controller {
     this.say("Cancelled. Nothing was uploaded or started.", "neutral");
   }
 
-  _watchUpload(id, then) {
+  _watchUpload(id, then, { reattach = false } = {}) {
+    if (!id || this._watchingUploads.has(id)) return;
+    this._watchingUploads.add(id);
     const tick = async () => {
       let st;
-      try { st = await this.api.getModelUpload(id); } catch { this.timers.setTimeout(tick, 4000); return; }
-      this._set({ upload: st });
-      if (st.status === "done") {
-        this._set({ upload: null, busy: !!then });
+      try {
+        st = await this.api.getModelUpload(id);
+      } catch (err) {
+        if (err?.status === 404) {
+          this._watchingUploads.delete(id);
+          this._removeTransfer("uploads", "upload_id", id, reattach ? {} : { busy: false });
+          return;
+        }
+        this.timers.setTimeout(tick, 4000);
+        return;
+      }
+      const rec = { upload_id: id, ...(st || {}) };
+      if (rec.status === "done") {
+        this._watchingUploads.delete(id);
+        this._removeTransfer("uploads", "upload_id", id, reattach ? {} : { busy: !!then });
         if (then) { try { await then(); } catch (err) { this._failed(err); } finally { this._set({ busy: false }); } }
         else this.say("Model upload complete.", "success");
-      } else if (st.status === "failed" || st.status === "cancelled") {
-        this._set({ upload: null, busy: false });
-        this.say(st.status === "failed" ? `Model upload failed: ${st.error || "see the console"}` : "Model upload cancelled.", "danger");
-      } else this.timers.setTimeout(tick, 2000);
+      } else if (rec.status === "failed" || rec.status === "cancelled") {
+        this._watchingUploads.delete(id);
+        this._removeTransfer("uploads", "upload_id", id, reattach ? {} : { busy: false });
+        this.say(rec.status === "failed" ? `Model upload failed: ${rec.error || "see the console"}` : "Model upload cancelled.", "danger");
+      } else {
+        this._upsertTransfer("uploads", "upload_id", rec);
+        this.timers.setTimeout(tick, 2000);
+      }
     };
-    this.say("Uploading models to the cloud library…", "active");
+    if (!reattach) this.say("Uploading models to the cloud library…", "active");
     tick();
   }
 
@@ -466,29 +534,46 @@ export class Controller {
     } catch (err) { this.say(err.message, "danger"); } finally { this._set({ busy: false }); }
   }
 
-  _watchFetch(id, then) {
+  _watchFetch(id, then, { reattach = false } = {}) {
+    if (!id || this._watchingFetches.has(id)) return;
+    this._watchingFetches.add(id);
     const tick = async () => {
       let st;
-      try { st = await this.api.getModelFetch(id); } catch { this.timers.setTimeout(tick, 4000); return; }
-      this._set({ fetch: st });
-      if (st.status === "done") {
-        this._set({ fetch: null, busy: false });
+      try {
+        st = await this.api.getModelFetch(id);
+      } catch (err) {
+        if (err?.status === 404) {
+          this._watchingFetches.delete(id);
+          this._removeTransfer("fetches", "fetch_id", id, reattach ? {} : { busy: false });
+          return;
+        }
+        this.timers.setTimeout(tick, 4000);
+        return;
+      }
+      const rec = { fetch_id: id, ...(st || {}) };
+      if (rec.status === "done") {
+        this._watchingFetches.delete(id);
+        this._removeTransfer("fetches", "fetch_id", id, reattach ? {} : { busy: false });
         this.say("Models downloaded.", "success");
         if (then) {
           this._afterFetch = true;
           try { await then(); } catch (err) { this._failed(err); } finally { this._afterFetch = false; }
         }
-      } else if (st.status === "failed" || st.status === "cancelled") {
-        this._set({ fetch: null, busy: false });
-        this.say(st.status === "failed" ? `Model download failed: ${st.error || "see the console"}` : "Model download cancelled; it resumes next time.", "danger");
-      } else this.timers.setTimeout(tick, 1500);
+      } else if (rec.status === "failed" || rec.status === "cancelled") {
+        this._watchingFetches.delete(id);
+        this._removeTransfer("fetches", "fetch_id", id, reattach ? {} : { busy: false });
+        this.say(rec.status === "failed" ? `Model download failed: ${rec.error || "see the console"}` : "Model download cancelled; it resumes next time.", "danger");
+      } else {
+        this._upsertTransfer("fetches", "fetch_id", rec);
+        this.timers.setTimeout(tick, 1500);
+      }
     };
-    this.say("Downloading models to this computer…", "active");
+    if (!reattach) this.say("Downloading models to this computer…", "active");
     tick();
   }
 
-  async cancelFetch() {
-    const id = this.state.fetch?.fetch_id;
+  async cancelFetch(fetchId) {
+    const id = fetchId || this.state.fetch?.fetch_id;
     if (id) { try { await this.api.cancelModelFetch(id); } catch { /* reported by the poll */ } }
   }
 
@@ -505,8 +590,8 @@ export class Controller {
     catch (err) { this.say(err.message, "danger"); }
   }
 
-  async cancelUpload() {
-    const id = this.state.upload?.upload_id;
+  async cancelUpload(uploadId) {
+    const id = uploadId || this.state.upload?.upload_id;
     if (id) { try { await this.api.cancelModelUpload(id); } catch { /* reported by the poll */ } }
   }
 
@@ -591,7 +676,14 @@ export class Controller {
       else if (op === "resume") res = await this.api.resumeQueue(s.id);
       else if (op === "remove") res = await this.api.deleteQueueItem(s.id, args[0]);
       else if (op === "rename") res = await this.api.patchQueueItem(s.id, args[0], { label: args[1] });
-      else if (op === "replace") {
+      else if (op === "append") {
+        if (typeof this.api.appendQueueItems !== "function") return;
+        const { workflow, summary } = await this._capture();
+        const n = (s.job?.items?.length || 0) + 1;
+        res = await this.api.appendQueueItems(s.id, [{ workflow, render_repeats: this.state.renderRepeats,
+          batch_count: this.state.renderRepeats, label: `Item ${n}` }]);
+        this.say(`Added to the running queue.${summary ? ` ${summary}` : ""}`, "success");
+      } else if (op === "replace") {
         const { workflow } = await this._capture();
         res = await this.api.patchQueueItem(s.id, args[0], { workflow });
         this.say("Replaced the item with the current graph.", "success");

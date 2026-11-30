@@ -36,9 +36,10 @@ export function fmtIsoUtc(ts) {
   return new Date(ts * 1000).toISOString();
 }
 
-/** "$0.03"; "—" when the amount is unknown (never invent a price). */
+/** "$0.03" (or "$0.0028" for micro-amounts below $0.01); "—" when the amount is unknown (never invent a price). */
 export function fmtUsd(amount) {
   if (!isNum(amount)) return "—";
+  if (amount !== 0 && Math.abs(amount) < 0.01) return `$${amount.toFixed(4)}`;
   return `$${amount.toFixed(2)}`;
 }
 

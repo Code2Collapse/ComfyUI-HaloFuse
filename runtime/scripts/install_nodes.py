@@ -336,8 +336,14 @@ def _load(catalog_dir) -> tuple[dict, dict]:
     return catalog, profiles
 
 
+def _require_hashes_env() -> bool:
+    return (os.environ.get("REQUIRE_HASHES") or "").strip().lower() in ("1", "true", "yes")
+
+
 def fetch(catalog_dir, profile: str, dest: Path, cache: Path | None = None, opener=urlopen_bytes,
-          require_hashes: bool = False) -> dict:
+          require_hashes: bool | None = None) -> dict:
+    if require_hashes is None:
+        require_hashes = _require_hashes_env()
     catalog, profiles = _load(catalog_dir)
     problems = check_extras(catalog_dir)  # before any download
     if problems:
@@ -550,7 +556,8 @@ def main(argv=None) -> int:
     try:
         if args.cmd == "fetch":
             rep = fetch(args.catalog_dir, args.profile, Path(args.dest),
-                        cache=Path(args.cache) if args.cache else None, require_hashes=args.require_hashes)
+                        cache=Path(args.cache) if args.cache else None,
+                        require_hashes=args.require_hashes or _require_hashes_env())
             Path(args.report).write_text(json.dumps(rep, indent=1))
         elif args.cmd == "deps":
             rep = json.loads(Path(args.report).read_text())

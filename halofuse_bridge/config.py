@@ -114,6 +114,8 @@ DEFAULTS = {
     "ignore_cache": False,
     "auto_preview": "off",
     "organized_output_dir": "HaloFuse/by-name",
+    # Opt-in F2: add SaveLatent before core VAE decode nodes on the cloud copy (draft.insert_latent_checkpoints).
+    "latent_checkpoints": False,
 }
 
 # The only keys the browser may read or write. Never the endpoint or a credential. `runtime_image` is the NAME of a
@@ -126,6 +128,7 @@ PUBLIC_KEYS = [
     "max_runtime_seconds", "max_job_cost_usd", "daily_spend_cap_usd",
     "launch_preset", "comfy_extra_args", "extra_env", "oom_ladder", "preview_mode", "preview_method",
     "runtime_image", "user_nodes", "auto_add_packs", "ignore_cache", "auto_preview", "organized_output_dir",
+    "latent_checkpoints",
     "keep_warm", "warm_hold_seconds", "clean_between_renders", "unload_models_between_renders",
     "warm_mode", "warm_idle_timeout_seconds", "memory_behavior", "vram_unload_high_pct", "vram_unload_low_pct",
     "transfer_max_downloads", "transfer_max_uploads",
@@ -386,7 +389,7 @@ def _valid_pref(key: str, value) -> bool:
         return user_nodes.valid_entries(value)
     if key == "oom_ladder":
         return _valid_oom_ladder(value)
-    if key == "ignore_cache":
+    if key in ("ignore_cache", "latent_checkpoints"):
         return isinstance(value, bool)
     if key == "auto_preview":
         from .auto_preview import MODES
